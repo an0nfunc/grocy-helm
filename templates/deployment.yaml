@@ -1,3 +1,21 @@
+{{- $env := .Values.env | default dict }}
+{{- $steps := "All steps: https://github.com/an0nfunc/grocy-helm#from-0x-to-10" }}
+{{- if or (hasKey $env "PUID") (hasKey $env "PGID") (not (hasKey .Values.persistence "subPath")) }}
+{{- fail (printf "Values from chart 0.x. Remove env.PUID and env.PGID. If they were not 1000, set podSecurityContext.runAsUser, runAsGroup and fsGroup to the old numbers. If you upgrade with --reuse-values, pass your values with -f instead. %s" $steps) }}
+{{- end }}
+{{- $ownData := false }}
+{{- range .Values.extraVolumeMounts }}
+{{- $path := trimSuffix "/" .mountPath }}
+{{- if or (eq $path "/config") (hasPrefix "/config/" $path) }}
+{{- fail (printf "extraVolumeMounts: the image does not read %s. Grocy's data is in /data now. A volume that was mounted at /config needs mountPath /data and subPath data. %s" .mountPath $steps) }}
+{{- end }}
+{{- if eq $path "/data" }}
+{{- if $.Values.persistence.enabled }}
+{{- fail "extraVolumeMounts: the chart already mounts its own volume at /data. To use yours instead, set persistence.enabled to false." }}
+{{- end }}
+{{- $ownData = true }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,7 +44,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       annotations:
-        checksum/config: {{ toYaml .Values.env | sha256sum }}
+        checksum/config: {{ toYaml $env | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -35,6 +53,8 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "grocy.serviceAccountName" . }}
+      # A service named grocy would add GROCY_* variables, and grocy reads those as settings.
+      enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -67,10 +87,10 @@ spec:
           {{- end }}
           ports:
             - name: http
-              containerPort: 80
+              containerPort: 8080
               protocol: TCP
           env:
-            {{- range $key, $value := .Values.env }}
+            {{- range $key, $value := $env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
@@ -92,7 +112,7 @@ spec:
           {{- if .Values.startupProbe.enabled }}
           startupProbe:
             httpGet:
-              path: {{ .Values.startupProbe.httpGet.path }}
+              path: {{ .Values.startupProbe.httpGet.path | default (dig "httpGet" "path" "/login" (.Values.readinessProbe | default dict)) }}
               port: {{ .Values.startupProbe.httpGet.port }}
             initialDelaySeconds: {{ .Values.startupProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.startupProbe.periodSeconds }}
@@ -102,30 +122,37 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if or .Values.persistence.enabled .Values.extraVolumeMounts }}
           volumeMounts:
-            {{- if .Values.persistence.enabled }}
-            - name: config
-              mountPath: /config
+            {{- if not $ownData }}
+            - name: data
+              mountPath: /data
+              {{- if and .Values.persistence.enabled .Values.persistence.subPath }}
+              subPath: {{ .Values.persistence.subPath | quote }}
+              {{- end }}
             {{- end }}
+            - name: tmp
+              mountPath: /tmp
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- end }}
         {{- with .Values.extraContainers }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.persistence.enabled .Values.extraVolumes }}
       volumes:
-        {{- if .Values.persistence.enabled }}
-        - name: config
+        {{- if not $ownData }}
+        - name: data
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (include "grocy.fullname" .) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- end }}
+        - name: tmp
+          emptyDir: {}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

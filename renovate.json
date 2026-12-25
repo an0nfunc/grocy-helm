@@ -7,7 +7,7 @@
       "customType": "regex",
       "fileMatch": ["^Chart\\.yaml$"],
       "matchStrings": ["appVersion:\\s*\"?(?<currentValue>[^\"\\s]+)\"?"],
-      "depNameTemplate": "lscr.io/linuxserver/grocy",
+      "depNameTemplate": "ghcr.io/itsh-cloud/grocy",
       "datasourceTemplate": "docker",
       "versioningTemplate": "semver"
     }
@@ -33,7 +33,7 @@
     },
     {
       "description": "Grocy app bumps stay manual — even patch releases need a glance before deploy.",
-      "matchPackageNames": ["lscr.io/linuxserver/grocy"],
+      "matchPackageNames": ["ghcr.io/itsh-cloud/grocy"],
       "automerge": false,
       "addLabels": ["needs-review"]
     },

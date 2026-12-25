@@ -24,8 +24,11 @@ Then open http://localhost:8080 in your browser.
 
 {{- end }}
 
+{{- if .Release.IsInstall }}
+
 Default credentials:
   Username: admin
   Password: admin
 
 Change these immediately after first login!
+{{- end }}

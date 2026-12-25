@@ -4,7 +4,7 @@
 
 A Helm chart for deploying [Grocy](https://grocy.info) — a self-hosted grocery and household management solution — on Kubernetes.
 
-Uses the [LinuxServer.io](https://docs.linuxserver.io/images/docker-grocy/) container image (`lscr.io/linuxserver/grocy`).
+Uses the container image [`ghcr.io/itsh-cloud/grocy`](https://github.com/itsh-cloud/docker-grocy). It runs without root and with a read-only root filesystem. To upgrade from chart 0.x, see [From 0.x to 1.0](#from-0x-to-10).
 
 ## Prerequisites
 
@@ -48,11 +48,11 @@ helm install grocy .
 | `serviceAccount.create` | Create a ServiceAccount | `true` |
 | `serviceAccount.name` | ServiceAccount name (auto-generated if empty) | `""` |
 | `serviceAccount.annotations` | ServiceAccount annotations | `{}` |
-| `serviceAccount.automountServiceAccountToken` | Automount API credentials | `true` |
-| `image.repository` | Container image repository | `lscr.io/linuxserver/grocy` |
+| `serviceAccount.automountServiceAccountToken` | Automount API credentials | `false` |
+| `image.repository` | Container image repository | `ghcr.io/itsh-cloud/grocy` |
 | `image.tag` | Image tag (defaults to appVersion) | `""` |
 | `image.pullPolicy` | Image pull policy | `IfNotPresent` |
-| `env` | Map of environment variables | `{PUID: "1000", PGID: "1000", TZ: "Etc/UTC"}` |
+| `env` | Map of environment variables | `{TZ: "Etc/UTC"}` |
 | `extraEnv` | List-form env vars for valueFrom/secret refs | `[]` |
 | `envFrom` | Bulk secret/configmap env mounting | `[]` |
 | `podAnnotations` | Annotations added to pods only | `{}` |
@@ -64,6 +64,7 @@ helm install grocy .
 | `persistence.accessMode` | PVC access mode | `ReadWriteOnce` |
 | `persistence.size` | PVC size | `1Gi` |
 | `persistence.existingClaim` | Use an existing PVC | `""` |
+| `persistence.subPath` | Folder of the volume that is mounted at `/data` | `data` |
 | `extraVolumes` | Additional volumes | `[]` |
 | `extraVolumeMounts` | Additional volume mounts | `[]` |
 | `extraInitContainers` | Additional init containers | `[]` |
@@ -82,9 +83,9 @@ helm install grocy .
 | `resources.requests.cpu` | CPU request | `50m` |
 | `resources.requests.memory` | Memory request | `128Mi` |
 | `resources.limits.memory` | Memory limit | `512Mi` |
-| `livenessProbe` | Liveness probe configuration | HTTP GET `/` |
-| `readinessProbe` | Readiness probe configuration | HTTP GET `/` |
-| `startupProbe.enabled` | Enable startup probe (for slow first-run migrations) | `false` |
+| `livenessProbe` | Liveness probe configuration | HTTP GET `/login` |
+| `readinessProbe` | Readiness probe configuration | HTTP GET `/login` |
+| `startupProbe.enabled` | Enable startup probe (the container migrates the database before it opens its port) | `true` |
 | `startupProbe.failureThreshold` | Startup probe failure threshold | `30` |
 | `nodeSelector` | Node selector | `{}` |
 | `tolerations` | Tolerations | `[]` |
@@ -93,8 +94,8 @@ helm install grocy .
 | `priorityClassName` | Pod priority class | `""` |
 | `dnsConfig` | Pod DNS config | `{}` |
 | `dnsPolicy` | Pod DNS policy | `""` |
-| `podSecurityContext` | Pod security context | `{}` |
-| `securityContext` | Container security context | `{}` |
+| `podSecurityContext` | Pod security context | runs as `1000:1000`, see values.yaml |
+| `securityContext` | Container security context | read-only root filesystem, no capabilities, see values.yaml |
 | `commonLabels` | Labels added to all resources | `{}` |
 | `commonAnnotations` | Annotations added to all resources | `{}` |
 
@@ -144,7 +145,7 @@ httpRoute:
 
 ## Persistence
 
-Grocy uses SQLite for its database, stored under `/config` in the container. The chart creates a PVC to persist this data across pod restarts.
+Grocy keeps its SQLite database, `config.php`, uploaded files and plugins in `/data`. The chart creates a PVC for it and mounts the folder `data` of that volume. Kubernetes creates the folder. Where it cannot give it to user `1000`, for example on some NFS servers, create it yourself with that owner.
 
 To use an existing PVC:
 
@@ -160,13 +161,59 @@ persistence:
   enabled: false
 ```
 
-**Backup**: Since Grocy uses SQLite, you can back up by copying the `/config` directory contents from the PVC. Consider using a CronJob or Velero for automated backups.
+**Backup**: Stop the pod and copy the contents of the volume, or use a tool such as Velero. Before a new Grocy version changes the database, the container saves it to `/data/backups`. Those copies hold only the database.
 
 ## Upgrading
 
 The chart uses `strategy: Recreate` because SQLite cannot handle concurrent access from multiple pods. During upgrades the pod will be terminated before the new one starts, causing brief downtime.
 
-After upgrading to a new Grocy version, the application may run database migrations automatically on first access.
+A new Grocy version migrates the database when the pod starts.
+
+### From 0.x to 1.0
+
+Chart 1.0 replaces the deprecated image `lscr.io/linuxserver/grocy`. Your data stays on the same volume: chart 0.x mounted it at `/config` with Grocy's files in the folder `data`, and 1.0 mounts that folder at `/data`.
+
+The commands use the release name `grocy`. With another release name, `kubectl get deployment` shows the name of the deployment. Add `-n <namespace>` if the release is in another namespace.
+
+1. Back up the volume, see [Persistence](#persistence).
+2. Write your current values to a file, unless you already keep them in one:
+
+   ```bash
+   helm get values grocy -o yaml > values.yaml
+   ```
+
+   If the file contains only `null`, you have no values of your own. Delete that line.
+
+3. Change these values in the file:
+   - **User**: remove `PUID` and `PGID` from `env`, the chart refuses them. If they were not `1000`, set `podSecurityContext.runAsUser`, `runAsGroup` and `fsGroup` to the old numbers.
+   - **Image**: remove `image.repository` and `image.tag`.
+   - **Login class**: add this if you come from Grocy 4.6 or older. Chart 0.1.0 installs Grocy 4.3.0.
+
+     ```yaml
+     env:
+       GROCY_AUTH_CLASS: Grocy\Middleware\Auth\DefaultAuthMiddleware
+     ```
+
+     Grocy 4.7 renamed the login classes, and the pod does not start with the old name in `config.php`. The variable wins over the file. If you log in through a reverse proxy or LDAP, replace `DefaultAuthMiddleware` with `ReverseProxyAuthMiddleware` or `LdapAuthMiddleware`.
+   - **Own mounts and containers**: the chart refuses `extraVolumeMounts` in `/config`. If your own volume was mounted at `/config`, use `mountPath: /data` with `subPath: data`, and keep `persistence.enabled` at `false`. Change paths below `/config/data` to `/data`. Remove mounts for other files in `/config`, such as the nginx and PHP settings, because the new image does not read them. The pod's volume is now called `data`, before it was `config`. The names `data` and `tmp` are taken, so do not use them in `extraVolumes`.
+   - **Port**: the container listens on 8080, before it was 80. Change this in your own network policies and sidecars. The Service keeps its port.
+   - **Sidecars and init containers**: they now run as `1000:1000` too, unless they set their own `securityContext`. If one of them calls the Kubernetes API, set `serviceAccount.automountServiceAccountToken` to `true`.
+4. Upgrade with the file:
+
+   ```bash
+   helm upgrade grocy oci://ghcr.io/an0nfunc/charts/grocy --version 1.0.0 -f values.yaml
+   ```
+
+   Do not use `--reuse-values`. It keeps the defaults of the old chart, including `PUID` and the old image.
+
+On the first start the container saves the old database to `/data/backups/grocy-unknown.db` and then migrates it. If the pod does not start, `kubectl logs deployment/grocy` shows the reason. The pod has 5 minutes for the migration. For a very large database, raise `startupProbe.failureThreshold`.
+
+To go back, you need the backup of the volume, because an older Grocy does not work with a database that a newer one has migrated:
+
+1. Run `helm rollback grocy`.
+2. Stop the pod with `kubectl scale deployment grocy --replicas=0`.
+3. Restore the backup of the volume.
+4. Start the pod with `kubectl scale deployment grocy --replicas=1`.
 
 ## Uninstalling
 
@@ -174,7 +221,7 @@ After upgrading to a new Grocy version, the application may run database migrati
 helm uninstall grocy
 ```
 
-**Note**: The PVC is not deleted automatically. To remove it:
+**Note**: The PVC with your data stays. To delete it:
 
 ```bash
 kubectl delete pvc grocy
