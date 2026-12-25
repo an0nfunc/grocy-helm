@@ -5,10 +5,11 @@ metadata:
   name: {{ include "grocy.fullname" . }}
   labels:
     {{- include "grocy.labels" . | nindent 4 }}
-  {{- with .Values.commonAnnotations }}
   annotations:
+    helm.sh/resource-policy: keep
+    {{- with .Values.commonAnnotations }}
     {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- end }}
 spec:
   accessModes:
     - {{ .Values.persistence.accessMode }}
