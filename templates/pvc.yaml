@@ -6,10 +6,7 @@ metadata:
   labels:
     {{- include "grocy.labels" . | nindent 4 }}
   annotations:
-    helm.sh/resource-policy: keep
-    {{- with .Values.commonAnnotations }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
+    {{- toYaml (merge (dict) (.Values.commonAnnotations | default dict) (dict "helm.sh/resource-policy" "keep")) | nindent 4 }}
 spec:
   accessModes:
     - {{ .Values.persistence.accessMode }}

@@ -2,8 +2,8 @@ apiVersion: v2
 name: grocy
 description: A Helm chart for Grocy — self-hosted grocery and household management
 type: application
-version: 0.1.0
-appVersion: "4.7.1"
+version: 1.0.0
+appVersion: "4.8.1"
 kubeVersion: ">=1.26.0-0"
 keywords:
   - grocy
@@ -13,5 +13,6 @@ keywords:
 home: https://grocy.info
 sources:
   - https://github.com/grocy/grocy
+  - https://github.com/itsh-cloud/docker-grocy
 maintainers:
   - name: an0nfunc

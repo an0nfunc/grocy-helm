@@ -7,18 +7,16 @@ serviceAccount:
   create: true
   name: ""
   annotations: {}
-  automountServiceAccountToken: true
+  automountServiceAccountToken: false
 
 image:
-  repository: lscr.io/linuxserver/grocy
+  repository: ghcr.io/itsh-cloud/grocy
   # -- Defaults to the chart's appVersion
   tag: ""
   pullPolicy: IfNotPresent
 
 # -- Map of environment variables injected into the container
 env:
-  PUID: "1000"
-  PGID: "1000"
   TZ: "Etc/UTC"
 
 # -- List-form env vars for valueFrom / secret refs
@@ -51,6 +49,9 @@ persistence:
   size: 1Gi
   # -- Use an existing PVC instead of creating one
   existingClaim: ""
+  # -- Folder of the volume that is mounted at /data. Volumes from chart 0.x keep
+  # grocy's files in "data". Changing it on an existing volume starts an empty grocy.
+  subPath: data
 
 extraVolumes: []
 extraVolumeMounts: []
@@ -107,10 +108,12 @@ readinessProbe:
   initialDelaySeconds: 5
   periodSeconds: 5
 
+# -- The container migrates the database before it opens its port
 startupProbe:
-  enabled: false
+  enabled: true
   httpGet:
-    path: /login
+    # -- Defaults to the path of the readinessProbe
+    path: ""
     port: http
   initialDelaySeconds: 5
   periodSeconds: 10
@@ -124,8 +127,21 @@ priorityClassName: ""
 dnsConfig: {}
 dnsPolicy: ""
 
-podSecurityContext: {}
-securityContext: {}
+# -- The image runs as any user. 1000 is the default owner of the files on volumes from chart 0.x
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 commonLabels: {}
 commonAnnotations: {}
